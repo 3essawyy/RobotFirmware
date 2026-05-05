@@ -1,0 +1,174 @@
+/*******************************************************************************
+ * sensor_hal.c — 3× HC-SR04 ultrasonic sensor management via ICP1
+ *
+ * HAL Layer | ATmega328P bare-metal
+ *
+ * Scheduling strategy: Round-robin time-sliced.
+ * Only one sensor is triggered per 25ms slot. All 3 ECHO pins are wired
+ * to ICP1 (PB0). The ICP ISR captures rising then falling edge to measure
+ * echo pulse width. Distance = echo_ticks / 116 (with prescaler /8 → 0.5µs).
+ *
+ * State machine:
+ *   IDLE → TRIG_LEFT → WAIT_LEFT → TRIG_FRONT → WAIT_FRONT →
+ *          TRIG_RIGHT → WAIT_RIGHT → IDLE
+ ******************************************************************************/
+#include <avr/io.h>
+#include <avr/interrupt.h>
+#include <util/delay.h>
+#include "sensor_hal.h"
+#include "config.h"
+#include "mcal/timer_driver.h"
+
+/* ---- Internal state machine states ---- */
+typedef enum {
+    SS_IDLE,
+    SS_TRIG_LEFT,   SS_WAIT_LEFT,
+    SS_TRIG_FRONT,  SS_WAIT_FRONT,
+    SS_TRIG_RIGHT,  SS_WAIT_RIGHT
+} SensorScheduleState_t;
+
+/* ---- ISR-shared variables (must be volatile) ---- */
+static volatile uint16_t g_echo_rise   = 0;
+static volatile uint16_t g_raw_distance[3] = {SENSOR_OOR_CM, SENSOR_OOR_CM, SENSOR_OOR_CM};
+static volatile uint8_t  g_capture_done = 0;
+static volatile uint8_t  g_active_sensor = 0;
+
+/* ---- Module-level state ---- */
+static SensorScheduleState_t s_state = SS_IDLE;
+static uint32_t s_slot_start_ms = 0;
+
+/* ---- 10µs trigger pulse (ONLY permitted _delay_us usage) ---- */
+static inline void trig_pulse_10us(volatile uint8_t *port, uint8_t pin) {
+    *port |=  (1 << pin);
+    _delay_us(10);
+    *port &= ~(1 << pin);
+}
+
+/* ---- Prepare ICP1 for a new capture ---- */
+static void icp_prepare(void) {
+    g_capture_done = 0;
+    /* Set to capture rising edge first */
+    TCCR1B |= (1 << ICES1);
+    /* Clear any pending capture flag */
+    TIFR1 |= (1 << ICF1);
+}
+
+/* ========================================================================== */
+/*  ICP1 ISR — capture echo pulse width                                       */
+/* ========================================================================== */
+ISR(TIMER1_CAPT_vect) {
+    if (TCCR1B & (1 << ICES1)) {
+        /* Rising edge captured — record start time */
+        g_echo_rise = ICR1;
+        /* Switch to falling edge */
+        TCCR1B &= ~(1 << ICES1);
+    } else {
+        /* Falling edge captured — compute pulse width */
+        uint16_t echo_ticks = ICR1 - g_echo_rise;  /* 16-bit subtraction handles overflow */
+        g_raw_distance[g_active_sensor] = echo_ticks / 116;
+        g_capture_done = 1;
+        /* Clear any stale flag */
+        TIFR1 |= (1 << ICF1);
+    }
+}
+
+/* ========================================================================== */
+/*  Public API                                                                */
+/* ========================================================================== */
+
+void Sensor_Init(void) {
+    /* TRIG and ECHO pins already configured by GPIO_Init().
+     * ICP1 interrupt already enabled by Timer1_PWM_ICP_Init().
+     * Initialize state machine. */
+    s_state = SS_IDLE;
+    s_slot_start_ms = 0;
+    g_capture_done = 0;
+
+    for (uint8_t i = 0; i < 3; i++) {
+        g_raw_distance[i] = SENSOR_OOR_CM;
+    }
+}
+
+void Sensor_ScheduleTick(void) {
+    uint32_t now = millis();
+
+    switch (s_state) {
+    /* ------------------------------------------------------------ */
+    case SS_IDLE:
+        /* Start a new measurement cycle */
+        s_state = SS_TRIG_LEFT;
+        /* Fall through to immediately trigger */
+        /* fall through */
+
+    /* ------------------------------------------------------------ */
+    case SS_TRIG_LEFT:
+        g_active_sensor = SENSOR_LEFT;
+        icp_prepare();
+        trig_pulse_10us(&TRIG_LEFT_PORT, TRIG_LEFT_PIN);
+        s_slot_start_ms = now;
+        s_state = SS_WAIT_LEFT;
+        break;
+
+    case SS_WAIT_LEFT:
+        if (g_capture_done) {
+            /* Measurement complete — move to next sensor */
+            s_state = SS_TRIG_FRONT;
+        } else if ((now - s_slot_start_ms) >= SENSOR_TIMEOUT_MS) {
+            /* Timeout — no echo received, mark as out-of-range */
+            g_raw_distance[SENSOR_LEFT] = SENSOR_OOR_CM;
+            s_state = SS_TRIG_FRONT;
+        }
+        break;
+
+    /* ------------------------------------------------------------ */
+    case SS_TRIG_FRONT:
+        g_active_sensor = SENSOR_FRONT;
+        icp_prepare();
+        trig_pulse_10us(&TRIG_FRONT_PORT, TRIG_FRONT_PIN);
+        s_slot_start_ms = now;
+        s_state = SS_WAIT_FRONT;
+        break;
+
+    case SS_WAIT_FRONT:
+        if (g_capture_done) {
+            s_state = SS_TRIG_RIGHT;
+        } else if ((now - s_slot_start_ms) >= SENSOR_TIMEOUT_MS) {
+            g_raw_distance[SENSOR_FRONT] = SENSOR_OOR_CM;
+            s_state = SS_TRIG_RIGHT;
+        }
+        break;
+
+    /* ------------------------------------------------------------ */
+    case SS_TRIG_RIGHT:
+        g_active_sensor = SENSOR_RIGHT;
+        icp_prepare();
+        trig_pulse_10us(&TRIG_RIGHT_PORT, TRIG_RIGHT_PIN);
+        s_slot_start_ms = now;
+        s_state = SS_WAIT_RIGHT;
+        break;
+
+    case SS_WAIT_RIGHT:
+        if (g_capture_done) {
+            s_state = SS_IDLE;    /* Cycle complete */
+        } else if ((now - s_slot_start_ms) >= SENSOR_TIMEOUT_MS) {
+            g_raw_distance[SENSOR_RIGHT] = SENSOR_OOR_CM;
+            s_state = SS_IDLE;
+        }
+        break;
+    }
+}
+
+uint16_t Sensor_GetDistance(SensorID_t id) {
+    if (id > SENSOR_RIGHT) return 0;
+    return g_raw_distance[id];
+}
+
+uint8_t Sensor_IsWall(SensorID_t id) {
+    uint16_t d = Sensor_GetDistance(id);
+    return (d > 0 && d <= WALL_PRESENT_CM) ? 1 : 0;
+}
+
+uint8_t Sensor_IsLost(SensorID_t id) {
+    uint16_t d = Sensor_GetDistance(id);
+    return (d > WALL_LOST_CM) ? 1 : 0;
+}
