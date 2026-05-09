@@ -68,7 +68,14 @@ int main(void) {
         /* 3. FSM update */
         FSM_Update(dl, df, dr);
 
-        /* 4. Debug output (if enabled) */
+        /* 4. Check completion before any optional telemetry */
+        if (FSM_IsComplete()) {
+            Motor_Stop();
+            Comms_SendTurnReport();
+            break;
+        }
+
+        /* 5. Debug output (if enabled) */
 #if DEBUG_UART
         {
             uint32_t now = millis();
@@ -94,13 +101,6 @@ int main(void) {
             }
         }
 #endif
-
-        /* 5. Check completion */
-        if (FSM_IsComplete()) {
-            Motor_Stop();
-            Comms_SendTurnReport();
-            break;
-        }
     }
 
     /* Idle forever after completion */

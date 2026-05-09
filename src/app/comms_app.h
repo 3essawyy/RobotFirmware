@@ -9,6 +9,10 @@
 #ifndef COMMS_APP_H_
 #define COMMS_APP_H_
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Transmit the turn report over UART.
  *        Format:
@@ -16,5 +20,9 @@
  *          Sequence: L, R, R, L, L
  */
 void Comms_SendTurnReport(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* COMMS_APP_H_ */

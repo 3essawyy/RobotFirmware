@@ -11,6 +11,10 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Initialize motor GPIO (direction pins already set by GPIO_Init).
  *        Ensures motors start in stopped state.
@@ -49,5 +53,9 @@ void Motor_Stop(void);
  * @param right_pwm  Raw right motor duty cycle (0–255).
  */
 void Motor_SetSpeed(uint8_t left_pwm, uint8_t right_pwm);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* MOTOR_HAL_H_ */

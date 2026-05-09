@@ -8,6 +8,10 @@
 
 #include <avr/io.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Configure DDR for all GPIO-controlled pins:
  *        - Motor direction: IN1 (PD7), IN2 (PD6), IN3 (PB2), IN4 (PB3)
@@ -19,5 +23,9 @@
  *       not here. USART pins (PD0/RXD, PD1/TXD) are configured by usart_driver.
  */
 void GPIO_Init(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* GPIO_DRIVER_H_ */

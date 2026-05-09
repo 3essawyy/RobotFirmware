@@ -14,6 +14,10 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Initialize Timer0 in Fast PWM mode for left motor speed control.
  *        OC0B = PD5, prescaler /64 → ~977 Hz PWM frequency.
@@ -52,5 +56,9 @@ void Motor_SetRightSpeed(uint8_t s);
  * @return Milliseconds since Timer0_Systick_Init() was called.
  */
 uint32_t millis(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* TIMER_DRIVER_H_ */

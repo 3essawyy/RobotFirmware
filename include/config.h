@@ -17,7 +17,7 @@
 /* ====================================================================
    DEBUG OPTIONS
    ==================================================================== */
-#define DEBUG_UART          1      /* 1 = print sensor/FSM data over UART    */
+#define DEBUG_UART          0      /* 1 = print sensor/FSM data over UART    */
 #define DEBUG_INTERVAL_MS   200    /* How often to print debug info (ms)     */
 
 /* ====================================================================
@@ -124,7 +124,7 @@
 /* ====================================================================
    SENSOR SCHEDULING
    ==================================================================== */
-#define SENSOR_CYCLE_MS     25     /* 25ms between sensor triggers           */
+#define SENSOR_CYCLE_MS     25     /* Hold each sensor slot for 25 ms        */
 /* With 3 sensors: full refresh rate ≈ 75ms */
 #define SENSOR_TIMEOUT_MS   25     /* Max wait for echo before declaring OOR */
 #define SENSOR_OOR_CM       400    /* Out-of-range distance value            */

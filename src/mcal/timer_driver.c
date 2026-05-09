@@ -75,11 +75,11 @@ void Timer1_PWM_ICP_Init(void) {
      */
     TCCR1B = (1 << WGM12) | (1 << ICES1) | (1 << CS11);
 
-    /* Enable Input Capture interrupt */
-    TIMSK1 |= (1 << ICIE1);
+    /* Enable Input Capture and overflow interrupts */
+    TIMSK1 |= (1 << ICIE1) | (1 << TOIE1);
 
-    /* Clear any pending capture flag */
-    TIFR1 |= (1 << ICF1);
+    /* Clear any pending capture/overflow flags */
+    TIFR1 |= (1 << ICF1) | (1 << TOV1);
 
     /* Start with motor stopped */
     OCR1A = 0;

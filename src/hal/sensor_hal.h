@@ -12,6 +12,10 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /** Sensor identifiers */
 typedef enum {
     SENSOR_LEFT  = 0,
@@ -53,5 +57,9 @@ uint8_t Sensor_IsWall(SensorID_t id);
  * @return 1 if wall lost, 0 otherwise.
  */
 uint8_t Sensor_IsLost(SensorID_t id);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* SENSOR_HAL_H_ */

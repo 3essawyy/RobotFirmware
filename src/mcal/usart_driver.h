@@ -9,6 +9,10 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Initialize USART0 at 9600 baud, 8-bit, no parity, 1 stop bit.
  */
@@ -38,5 +42,9 @@ void USART_TransmitString(const char *str);
  * @param val  Value to print (0–65535).
  */
 void USART_TransmitU16(uint16_t val);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* USART_DRIVER_H_ */

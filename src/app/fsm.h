@@ -13,6 +13,10 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /** FSM states */
 typedef enum {
     STATE_IDLE = 0,
@@ -54,5 +58,9 @@ FSM_State_t FSM_GetState(void);
 /* ---- Turn log (accessible by comms_app for reporting) ---- */
 extern uint8_t g_turn_count;
 extern char    g_turn_seq[32];
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* FSM_H_ */

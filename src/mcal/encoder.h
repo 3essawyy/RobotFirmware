@@ -12,6 +12,10 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Initialize external interrupts INT0 and INT1 for encoder counting.
  *        Configures rising-edge trigger, enables both interrupts, calls sei().
@@ -34,5 +38,9 @@ int32_t Encoder_GetA(void);
  * @return Cumulative pulse count since last reset.
  */
 int32_t Encoder_GetB(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* ENCODER_H_ */

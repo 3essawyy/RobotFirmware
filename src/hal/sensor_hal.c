@@ -32,6 +32,8 @@ static volatile uint16_t g_echo_rise   = 0;
 static volatile uint16_t g_raw_distance[3] = {SENSOR_OOR_CM, SENSOR_OOR_CM, SENSOR_OOR_CM};
 static volatile uint8_t  g_capture_done = 0;
 static volatile uint8_t  g_active_sensor = 0;
+static volatile uint32_t g_timer1_overflows = 0;
+static volatile uint32_t g_echo_rise_ticks = 0;
 
 /* ---- Module-level state ---- */
 static SensorScheduleState_t s_state = SS_IDLE;
@@ -49,23 +51,60 @@ static void icp_prepare(void) {
     g_capture_done = 0;
     /* Set to capture rising edge first */
     TCCR1B |= (1 << ICES1);
-    /* Clear any pending capture flag */
-    TIFR1 |= (1 << ICF1);
+    /* Clear any pending capture/overflow flags */
+    TIFR1 |= (1 << ICF1) | (1 << TOV1);
+}
+
+static uint8_t slot_complete(uint32_t now, uint8_t sensor_id, SensorScheduleState_t next_state) {
+    uint32_t elapsed = now - s_slot_start_ms;
+
+    if (!g_capture_done && elapsed >= SENSOR_TIMEOUT_MS) {
+        g_raw_distance[sensor_id] = SENSOR_OOR_CM;
+        g_capture_done = 1;
+    }
+
+    if (g_capture_done && elapsed >= SENSOR_CYCLE_MS) {
+        s_state = next_state;
+        return 1;
+    }
+
+    return 0;
 }
 
 /* ========================================================================== */
 /*  ICP1 ISR — capture echo pulse width                                       */
 /* ========================================================================== */
+ISR(TIMER1_OVF_vect) {
+    g_timer1_overflows++;
+}
+
 ISR(TIMER1_CAPT_vect) {
+    uint32_t overflows = g_timer1_overflows;
+    uint16_t captured = ICR1;
+
+    /* If an overflow is pending and the captured timer value is near zero,
+     * include that wrap in the extended timestamp. */
+    if ((TIFR1 & (1 << TOV1)) && (captured < 128U)) {
+        overflows++;
+    }
+
     if (TCCR1B & (1 << ICES1)) {
         /* Rising edge captured — record start time */
-        g_echo_rise = ICR1;
+        g_echo_rise = captured;
+        g_echo_rise_ticks = (overflows << 8) + captured;
         /* Switch to falling edge */
         TCCR1B &= ~(1 << ICES1);
     } else {
-        /* Falling edge captured — compute pulse width */
-        uint16_t echo_ticks = ICR1 - g_echo_rise;  /* 16-bit subtraction handles overflow */
-        g_raw_distance[g_active_sensor] = echo_ticks / 116;
+        /* Falling edge captured — compute pulse width across any PWM wraps */
+        uint32_t echo_fall_ticks = (overflows << 8) + captured;
+        uint32_t echo_ticks = echo_fall_ticks - g_echo_rise_ticks;
+
+        (void)g_echo_rise; /* Retained for debug visibility / compatibility. */
+        if (echo_ticks > (uint32_t)(SENSOR_OOR_CM * 116UL)) {
+            g_raw_distance[g_active_sensor] = SENSOR_OOR_CM;
+        } else {
+            g_raw_distance[g_active_sensor] = (uint16_t)(echo_ticks / 116UL);
+        }
         g_capture_done = 1;
         /* Clear any stale flag */
         TIFR1 |= (1 << ICF1);
@@ -83,6 +122,8 @@ void Sensor_Init(void) {
     s_state = SS_IDLE;
     s_slot_start_ms = 0;
     g_capture_done = 0;
+    g_timer1_overflows = 0;
+    g_echo_rise_ticks = 0;
 
     for (uint8_t i = 0; i < 3; i++) {
         g_raw_distance[i] = SENSOR_OOR_CM;
@@ -110,14 +151,7 @@ void Sensor_ScheduleTick(void) {
         break;
 
     case SS_WAIT_LEFT:
-        if (g_capture_done) {
-            /* Measurement complete — move to next sensor */
-            s_state = SS_TRIG_FRONT;
-        } else if ((now - s_slot_start_ms) >= SENSOR_TIMEOUT_MS) {
-            /* Timeout — no echo received, mark as out-of-range */
-            g_raw_distance[SENSOR_LEFT] = SENSOR_OOR_CM;
-            s_state = SS_TRIG_FRONT;
-        }
+        (void)slot_complete(now, SENSOR_LEFT, SS_TRIG_FRONT);
         break;
 
     /* ------------------------------------------------------------ */
@@ -130,12 +164,7 @@ void Sensor_ScheduleTick(void) {
         break;
 
     case SS_WAIT_FRONT:
-        if (g_capture_done) {
-            s_state = SS_TRIG_RIGHT;
-        } else if ((now - s_slot_start_ms) >= SENSOR_TIMEOUT_MS) {
-            g_raw_distance[SENSOR_FRONT] = SENSOR_OOR_CM;
-            s_state = SS_TRIG_RIGHT;
-        }
+        (void)slot_complete(now, SENSOR_FRONT, SS_TRIG_RIGHT);
         break;
 
     /* ------------------------------------------------------------ */
@@ -148,19 +177,23 @@ void Sensor_ScheduleTick(void) {
         break;
 
     case SS_WAIT_RIGHT:
-        if (g_capture_done) {
-            s_state = SS_IDLE;    /* Cycle complete */
-        } else if ((now - s_slot_start_ms) >= SENSOR_TIMEOUT_MS) {
-            g_raw_distance[SENSOR_RIGHT] = SENSOR_OOR_CM;
-            s_state = SS_IDLE;
-        }
+        (void)slot_complete(now, SENSOR_RIGHT, SS_IDLE);
         break;
     }
 }
 
 uint16_t Sensor_GetDistance(SensorID_t id) {
+    uint16_t distance;
+    uint8_t sreg;
+
     if (id > SENSOR_RIGHT) return 0;
-    return g_raw_distance[id];
+
+    sreg = SREG;
+    cli();
+    distance = g_raw_distance[id];
+    SREG = sreg;
+
+    return distance;
 }
 
 uint8_t Sensor_IsWall(SensorID_t id) {
